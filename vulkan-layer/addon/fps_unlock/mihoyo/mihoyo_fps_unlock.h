@@ -200,6 +200,25 @@ namespace mihoyo_fps {
   }
 
   /**
+   * @brief 查询地址所在内存段的当前保护属性。
+   *
+   * @param addr 目标虚拟地址。
+   * @return PROT_* 标志组合；未找到所属段时返回 PROT_READ | PROT_WRITE。
+   */
+  inline int query_page_prot(uintptr_t addr) {
+    for (const auto& reg : parse_process_maps()) {
+      if (addr >= reg.start_addr && addr < reg.end_addr) {
+        int prot = PROT_NONE;
+        if (reg.is_readable()) prot |= PROT_READ;
+        if (reg.is_writable()) prot |= PROT_WRITE;
+        if (reg.is_executable()) prot |= PROT_EXEC;
+        return prot;
+      }
+    }
+    return PROT_READ | PROT_WRITE;
+  }
+
+  /**
    * @brief 修改目标内存页保护权限并安全写入 32 位整型值。
    *
    * @param target_addr 目标内存虚拟地址。
@@ -216,13 +235,15 @@ namespace mihoyo_fps {
     uintptr_t page_end = (target_addr + sizeof(int32_t) + page_size - 1) & ~(static_cast<uintptr_t>(page_size) - 1);
     size_t protect_len = page_end - page_start;
 
-        if (mprotect(reinterpret_cast<void*>(page_start), protect_len, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+    const int orig_prot = query_page_prot(target_addr);
+
+    if (mprotect(reinterpret_cast<void*>(page_start), protect_len, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
       return false;
     }
 
     *reinterpret_cast<volatile int32_t*>(target_addr) = val;
 
-        mprotect(reinterpret_cast<void*>(page_start), protect_len, PROT_READ | PROT_WRITE);
+    mprotect(reinterpret_cast<void*>(page_start), protect_len, orig_prot);
     return true;
   }
 
