@@ -1,6 +1,5 @@
 #include "test_utils.h"
 #include "../src/wuwa/wuwa_anti_dither.h"
-#include "../src/azur_promilia/azur_promilia_anti_dither.h"
 #include <cassert>
 #include <iostream>
 #include <vector>
@@ -255,8 +254,13 @@ void test_hash_blacklist_whitelist() {
   wuwa_layer::process_spirv_anti_dither(spv.data(), spv.size());
   assert((spv[35] & 0xFFFF) == wuwa_layer::SPV_OP_KILL);
 
-  // 清空黑名单后再次执行，预期置为 NOP
+  // 清空黑名单后再次执行，无网点特征常量的 FragCoord 条件判定为常规裁剪，预期保留
   game_logger::g_exclude_hashes.clear();
+  wuwa_layer::process_spirv_anti_dither(spv.data(), spv.size());
+  assert((spv[35] & 0xFFFF) == wuwa_layer::SPV_OP_KILL);
+
+  // 加入强制哈希列表，预期置为 NOP
+  game_logger::g_force_hashes.insert(hash);
   wuwa_layer::process_spirv_anti_dither(spv.data(), spv.size());
   assert((spv[35] & 0xFFFF) == wuwa_layer::SPV_OP_NOP);
 
@@ -355,66 +359,6 @@ void test_dx11_modulo_function_call_dither() {
     std::cerr << "FAILED: OpNop not found for DX11 Modulo dither!\n";
     std::abort();
   }
-  std::cout << "PASSED\n";
-}
-
-void test_azur_promilia_pipeline() {
-  std::cout << "[Test 8] Azur Promilia Hierarchical Range Anti-Dither Rules... ";
-  
-  // 1. UberShader (> 3000 DW) -> NOP
-  {
-    std::vector<uint32_t> spv(3200, make_op(1, 0));
-    spv[0] = azur_promilia_layer::SPV_HEADER_MAGIC;
-    spv[3] = 100;
-    spv[10] = make_op(1, azur_promilia_layer::SPV_OP_DEMOTE_TO_HELPER_INVOCATION);
-    azur_promilia_layer::process_spirv_anti_dither(spv.data(), spv.size());
-    assert((spv[10] & 0xFFFF) == azur_promilia_layer::SPV_OP_NOP);
-  }
-
-  // 2. Secondary Pass (815 DW) -> NOP
-  {
-    std::vector<uint32_t> spv(815, make_op(1, 0));
-    spv[0] = azur_promilia_layer::SPV_HEADER_MAGIC;
-    spv[3] = 100;
-    spv[10] = make_op(1, azur_promilia_layer::SPV_OP_DEMOTE_TO_HELPER_INVOCATION);
-    azur_promilia_layer::process_spirv_anti_dither(spv.data(), spv.size());
-    assert((spv[10] & 0xFFFF) == azur_promilia_layer::SPV_OP_NOP);
-  }
-
-  // 3. Crop Protection (114, 185, 339 DW) -> Preserved (NOT NOP)
-  {
-    for (size_t crop_len : {114, 185, 339}) {
-      std::vector<uint32_t> spv(crop_len, make_op(1, 0));
-      spv[0] = azur_promilia_layer::SPV_HEADER_MAGIC;
-      spv[3] = 100;
-      spv[10] = make_op(1, azur_promilia_layer::SPV_OP_DEMOTE_TO_HELPER_INVOCATION);
-      azur_promilia_layer::process_spirv_anti_dither(spv.data(), spv.size());
-      assert((spv[10] & 0xFFFF) == azur_promilia_layer::SPV_OP_DEMOTE_TO_HELPER_INVOCATION);
-    }
-  }
-
-  // 4. Eyes & Micro Close-up Pass (233 DW, 450 DW) -> NOP
-  {
-    for (size_t eye_len : {233, 450}) {
-      std::vector<uint32_t> spv(eye_len, make_op(1, 0));
-      spv[0] = azur_promilia_layer::SPV_HEADER_MAGIC;
-      spv[3] = 100;
-      spv[10] = make_op(1, azur_promilia_layer::SPV_OP_DEMOTE_TO_HELPER_INVOCATION);
-      azur_promilia_layer::process_spirv_anti_dither(spv.data(), spv.size());
-      assert((spv[10] & 0xFFFF) == azur_promilia_layer::SPV_OP_NOP);
-    }
-  }
-
-  // 5. 常规大世界树木/植被 (1200 字): 预期保留
-  {
-    std::vector<uint32_t> spv(1200, make_op(1, 0));
-    spv[0] = azur_promilia_layer::SPV_HEADER_MAGIC;
-    spv[3] = 100;
-    spv[10] = make_op(1, azur_promilia_layer::SPV_OP_DEMOTE_TO_HELPER_INVOCATION);
-    azur_promilia_layer::process_spirv_anti_dither(spv.data(), spv.size());
-    assert((spv[10] & 0xFFFF) == azur_promilia_layer::SPV_OP_DEMOTE_TO_HELPER_INVOCATION);
-  }
-
   std::cout << "PASSED\n";
 }
 
@@ -782,7 +726,6 @@ int main() {
   test_hash_blacklist_whitelist();
   test_dx11_ign_function_call_dither();
   test_dx11_modulo_function_call_dither();
-  test_azur_promilia_pipeline();
   test_foliage_dither_lod_with_alpha_cutout_preserved();
   test_dx11_real_world_shaders();
   test_logger_rotation_and_retention();

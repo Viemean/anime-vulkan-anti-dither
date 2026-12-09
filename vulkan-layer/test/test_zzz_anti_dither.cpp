@@ -45,9 +45,10 @@ void test_zzz_vkd3d_bayer_neutralized() {
   std::vector<uint32_t> spv = {
     0x07230203,
     0x00010300,
-    0,
+    30017u << 16, // VKD3D-Shader Tool ID
     100,
     0,
+    make_op(4, 15 /* OpEntryPoint */), 4, 60, 0x6e69616d, // Fragment
     // OpConstant %10 = 0x3d70f0f1
     make_op(4, 43 /* OpConstant */), 1, 10, 0x3d70f0f1,
     // OpConstantComposite %20 = [%10, ...]

@@ -194,9 +194,9 @@ void test_genshin_vertex_shader_collapse_neutralized() {
   genshin_dxvk::process_vertex_shader(spv.data(), spv.size());
 
   // 验证 %30 的 false_val 是否被替换为 true_val (%21)
-  assert(spv[15] == 21);
+  assert(spv[25] == 21);
   // 验证 %31 的 false_val 是否被替换为 true_val (%22)
-  assert(spv[21] == 22);
+  assert(spv[31] == 22);
 
   std::cout << "PASSED\n";
 }

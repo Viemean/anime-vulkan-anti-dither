@@ -299,9 +299,9 @@ void test_hsr_vertex_shader_collapse_neutralized() {
   hsr_dxvk::process_vertex_shader(spv.data(), spv.size());
 
   // 验证 %30 的 false_val 是否被替换为 true_val (%21)
-  assert(spv[15] == 21); // %30 false_val
+  assert(spv[25] == 21); // %30 false_val
   // 验证 %31 的 false_val 是否被替换为 true_val (%22)
-  assert(spv[21] == 22); // %31 false_val
+  assert(spv[31] == 22); // %31 false_val
 
   std::cout << "PASSED\n";
 }

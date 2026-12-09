@@ -38,7 +38,7 @@ wuwa_layer_lib = shared_library('wuwa_antidither_layer',
   install : true
 )
 
-test_common_args = ['-O2']
+test_common_args = ['-O2', '-UNDEBUG']
 
 wuwa_anti_dither_test = executable('wuwa_anti_dither_test',
   'test/test_wuwa_anti_dither.cpp',

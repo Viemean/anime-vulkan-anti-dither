@@ -247,14 +247,15 @@ void test_gf2_texture_alpha_cutout_preserved() {
     0,
     make_op(4, 71 /* OpDecorate */), 10, gf2_dxvk::SPV_DECORATION_BUILTIN, gf2_dxvk::SPV_BUILTIN_FRAG_COORD,
     make_op(4, 43 /* OpConstant */), 1, 50, f17.u,
+    make_op(4, 43 /* OpConstant */), 1, 51, 0x3f000000, // 0.5f cutout threshold
     make_op(4, 59 /* OpVariable */), 1, 10, 1,
     make_op(5, 54 /* OpFunction */), 2, 1, 0, 3,
     make_op(2, 248 /* OpLabel */), 20,
     // 模拟纹理采样指令 (OpImageSampleImplicitLod = 87)
     // %65 = OpImageSampleImplicitLod %type %img %uv
     make_op(5, 87 /* OpImageSampleImplicitLod */), 1, 65, 12, 13,
-    // %80 = OpFOrdLessThan %bool %65 %50
-    make_op(5, 184 /* OpFOrdLessThan */), 6, 80, 65, 50,
+    // %80 = OpFOrdLessThan %bool %65 %51 (0.5f)
+    make_op(5, 184 /* OpFOrdLessThan */), 6, 80, 65, 51,
     // OpBranchConditional %80 %30 %40
     make_op(4, 250 /* OpBranchConditional */), 80, 30, 40,
     make_op(2, 248 /* OpLabel */), 30,
@@ -302,6 +303,8 @@ void test_gf2_character_body_nmin_fade_neutralized() {
     0,
     100, // Bound
     0,
+    // OpDecorate %9 BuiltIn FrontFacing (角色模型标识)
+    make_op(4, gf2_dxvk::SPV_OP_DECORATE), 9, gf2_dxvk::SPV_DECORATION_BUILTIN, 17,
     // OpName %10 "cb1"
     make_op(3, 5 /* OpName */), 10, 0x00316263,
     make_op(4, 59 /* OpVariable */), 1, 10, 1,

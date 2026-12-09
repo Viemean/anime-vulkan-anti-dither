@@ -49,6 +49,7 @@ void test_star_bayer_kill_neutralized() {
     0,
     100,
     0,
+    make_op(4, 15 /* OpEntryPoint */), 4, 20, 0x6e69616d, // Fragment
     // OpConstant %10 = 17.0f
     make_op(4, 43 /* OpConstant */), 1, 10, fu.u,
     // OpFunction %main (20)
@@ -105,6 +106,7 @@ void test_star_bayer_demote_neutralized() {
     0,
     100,
     0,
+    make_op(4, 15 /* OpEntryPoint */), 4, 20, 0x6e69616d, // Fragment
     // OpConstant %10 = 1/17.0f
     make_op(4, 43 /* OpConstant */), 1, 10, fu.u,
     // OpFunction %main (20)
@@ -154,6 +156,7 @@ void test_star_texture_sample_cutout_preserved() {
     0,
     100,
     0,
+    make_op(4, 15 /* OpEntryPoint */), 4, 20, 0x6e69616d, // Fragment
     // OpConstant %10 = 0.5f (Cutout threshold)
     make_op(4, 43 /* OpConstant */), 1, 10, 0x3f000000,
     // OpFunction %main (20)
@@ -205,6 +208,7 @@ void test_star_icb_dither_neutralized() {
     0,
     100,
     0,
+    make_op(4, 15 /* OpEntryPoint */), 4, 20, 0x6e69616d, // Fragment
     // OpName %icb "icb"
     make_op(3, 5 /* OpName */), 10, 0x00626369, // "icb\0"
     // OpFunction %main (20)
