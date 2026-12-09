@@ -6,8 +6,8 @@
 #include <cstdlib>
 
 #include "../src/logger.h"
-#include "../src/gf2/gf2_anti_dither.h"
-#include "../src/gf2/gf2_dxvk.h"
+#include "../src/games/gf2/gf2_anti_dither.h"
+#include "../src/games/gf2/gf2_dxvk.h"
 
 static inline uint32_t make_op(uint16_t length, uint16_t opcode) {
   return (static_cast<uint32_t>(length) << 16) | opcode;

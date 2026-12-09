@@ -1,4 +1,4 @@
-#include "../addon/nte/memory_patcher.h"
+#include "../addon/camera_patch/nte_memory_patcher.h"
 #include <iostream>
 #include <cassert>
 #include <vector>

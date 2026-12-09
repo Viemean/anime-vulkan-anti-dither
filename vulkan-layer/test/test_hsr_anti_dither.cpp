@@ -6,8 +6,8 @@
 #include <cstdlib>
 
 #include "../src/logger.h"
-#include "../src/hsr/hsr_anti_dither.h"
-#include "../src/hsr/hsr_dxvk.h"
+#include "../src/games/hsr/hsr_anti_dither.h"
+#include "../src/games/hsr/hsr_dxvk.h"
 
 static inline uint32_t make_op(uint16_t length, uint16_t opcode) {
   return (static_cast<uint32_t>(length) << 16) | opcode;

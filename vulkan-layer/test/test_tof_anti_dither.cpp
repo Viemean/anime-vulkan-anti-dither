@@ -8,8 +8,8 @@
 #include <filesystem>
 
 #include "../src/logger.h"
-#include "../src/tof/tof_anti_dither.h"
-#include "../src/tof/tof_vkd3d.h"
+#include "../src/games/tof/tof_anti_dither.h"
+#include "../src/games/tof/tof_vkd3d.h"
 
 namespace fs = std::filesystem;
 

@@ -1,5 +1,5 @@
 #include "test_utils.h"
-#include "../src/wuwa/wuwa_anti_dither.h"
+#include "../src/games/wuwa/wuwa_anti_dither.h"
 #include <cassert>
 #include <iostream>
 #include <vector>

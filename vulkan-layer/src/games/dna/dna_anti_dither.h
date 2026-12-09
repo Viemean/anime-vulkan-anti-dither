@@ -1,0 +1,51 @@
+#pragma once
+
+#include "../../core/spirv_utils.h"
+
+#include "dna_vkd3d.h"
+#include "dna_dxvk.h"
+
+#include <string_view>
+
+namespace dna_layer {
+
+  using namespace game_core::spirv;
+
+  inline bool is_dxvk_translation_layer(const uint32_t* spirv_code, size_t word_count) {
+    return game_core::spirv::is_dxvk_vs_vkd3d(spirv_code, word_count);
+  }
+
+  /**
+   * @brief 判定 SPIR-V 着色器是否由 DXVK (DirectX 11) 翻译层生成。
+   *
+   * @param spirv_code SPIR-V 32 位字数组指针。
+   * @param word_count 字节码包含的 32 位字数量。
+   * @return 由 DXVK 生成返回 true；由 VKD3D-Proton 生成返回 false。
+   */
+  /**
+   * @brief 《二重螺旋》(DNA) 着色器反虚化分发入口。
+   *
+   * @param spirv_code 欲处理的 SPIR-V 32 位字数组指针。
+   * @param word_count 字节码包含的 32 位字数量。
+   */
+  inline void process_spirv_anti_dither(uint32_t* spirv_code, size_t word_count) {
+    if (!spirv_code || word_count < 5)
+      return;
+
+    if (!game_logger::is_active())
+      return;
+
+    if (spirv_code[0] != dna_vkd3d::SPV_HEADER_MAGIC)
+      return;
+
+    bool is_dxvk = is_dxvk_translation_layer(spirv_code, word_count);
+
+    if (is_dxvk) {
+      dna_dxvk::process_spirv(spirv_code, word_count);
+    } else {
+      dna_vkd3d::process_spirv(spirv_code, word_count);
+    }
+  }
+
+} // namespace dna_layer
+

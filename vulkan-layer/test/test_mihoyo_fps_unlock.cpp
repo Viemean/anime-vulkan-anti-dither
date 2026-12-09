@@ -1,4 +1,4 @@
-#include "../addon/fps_unlock/mihoyo/mihoyo_fps_unlock.h"
+#include "../addon/fps_unlock/mihoyo_fps_unlock.h"
 #include <iostream>
 #include <cassert>
 #include <vector>

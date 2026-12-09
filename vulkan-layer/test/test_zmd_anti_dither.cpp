@@ -5,8 +5,8 @@
 #include <cstdlib>
 
 #include "../src/logger.h"
-#include "../src/zmd/zmd_anti_dither.h"
-#include "../src/zmd/zmd_vulkan.h"
+#include "../src/games/zmd/zmd_anti_dither.h"
+#include "../src/games/zmd/zmd_vulkan.h"
 
 static inline uint32_t make_op(uint16_t length, uint16_t opcode) {
   return (static_cast<uint32_t>(length) << 16) | opcode;

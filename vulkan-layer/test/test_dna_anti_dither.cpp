@@ -8,8 +8,8 @@
 #include <filesystem>
 
 #include "../src/logger.h"
-#include "../src/dna/dna_anti_dither.h"
-#include "../src/dna/dna_vkd3d.h"
+#include "../src/games/dna/dna_anti_dither.h"
+#include "../src/games/dna/dna_vkd3d.h"
 
 namespace fs = std::filesystem;
 

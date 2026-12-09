@@ -5,7 +5,7 @@
 #include <cstdlib>
 
 #include "../src/logger.h"
-#include "../src/azur_promilia/azur_promilia_anti_dither.h"
+#include "../src/games/azur_promilia/azur_promilia_anti_dither.h"
 
 static inline uint32_t make_op(uint16_t length, uint16_t opcode) {
   return (static_cast<uint32_t>(length) << 16) | opcode;
