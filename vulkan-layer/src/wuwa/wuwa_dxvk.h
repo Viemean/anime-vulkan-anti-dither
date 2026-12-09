@@ -95,6 +95,22 @@ namespace wuwa_dxvk {
 
     bool is_force_mode = (game_logger::g_force_hashes.count(shader_hash) > 0);
 
+    bool has_any_discard_opcode = false;
+    for (size_t k = 5; k < word_count; ) {
+      uint32_t w = spirv_code[k];
+      uint16_t op = w & 0xFFFF;
+      uint16_t l = (w >> 16) & 0xFFFF;
+      if (l == 0 || (k + l) > word_count) break;
+      if (is_discard_opcode(op)) {
+        has_any_discard_opcode = true;
+        break;
+      }
+      k += l;
+    }
+    if (!has_any_discard_opcode) {
+      return;
+    }
+
     std::vector<uint32_t> orig_copy;
     if (game_logger::g_dump_enabled) {
       orig_copy.assign(spirv_code, spirv_code + word_count);
