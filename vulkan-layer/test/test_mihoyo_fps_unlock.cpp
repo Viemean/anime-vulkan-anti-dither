@@ -177,11 +177,18 @@ void test_safe_write_and_protection() {
   (void)prot_res;
   assert(prot_res == 0);
 
-  // 通过 safe_write_int32 提权安全覆写
+  // 通过 safe_write_int32 提权安全覆写，并验证原页保护属性已恢复
   bool ok = mihoyo_fps::safe_write_int32(target, 144);
   (void)ok;
   assert(ok);
   assert(*reinterpret_cast<volatile int32_t*>(target) == 144);
+  assert(mihoyo_fps::query_page_prot(target) == PROT_READ);
+
+  // 设为可读可执行页后再次覆写，验证 EXEC 权限不被破坏
+  assert(mprotect(page, page_size, PROT_READ | PROT_EXEC) == 0);
+  assert(mihoyo_fps::safe_write_int32(target, 240));
+  assert(*reinterpret_cast<volatile int32_t*>(target) == 240);
+  assert(mihoyo_fps::query_page_prot(target) == (PROT_READ | PROT_EXEC));
 
   munmap(page, page_size);
   std::cout << "PASSED\n";

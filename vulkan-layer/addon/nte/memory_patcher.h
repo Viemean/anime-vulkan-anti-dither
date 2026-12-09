@@ -247,6 +247,56 @@ namespace nte_mem {
   }
 
   /**
+   * @brief 在指定内存范围内扫描特征码，返回首个目标字节符合预期（原始或已补丁）的地址。
+   *
+   * @param start_addr 扫描起始虚拟地址。
+   * @param size 扫描字节长度。
+   * @param pattern 预解析的特征码签名结构体。
+   * @param pattern_offset 目标字节相对命中首字节的偏移。
+   * @param expected_orig 预期的原始字节序列。
+   * @param patched 补丁字节序列。
+   * @return 校验通过的目标地址（已含 pattern_offset），未找到返回 0。
+   */
+  inline uintptr_t scan_memory_verified(uintptr_t start_addr,
+                                        size_t size,
+                                        const SignaturePattern& pattern,
+                                        size_t pattern_offset,
+                                        const std::vector<uint8_t>& expected_orig,
+                                        const std::vector<uint8_t>& patched) {
+    if (start_addr == 0 || size < pattern.size() || pattern.empty()) {
+      return 0;
+    }
+
+    auto matches_bytes = [](const uint8_t* p, const std::vector<uint8_t>& bytes) {
+      return !bytes.empty() && std::memcmp(p, bytes.data(), bytes.size()) == 0;
+    };
+
+    const uintptr_t end_addr = start_addr + size;
+    const size_t need = std::max(expected_orig.size(), patched.size());
+    uintptr_t cursor = start_addr;
+    size_t remaining = size;
+
+    while (remaining >= pattern.size()) {
+      uintptr_t hit = scan_memory(cursor, remaining, pattern);
+      if (hit == 0) break;
+
+      uintptr_t target = hit + pattern_offset;
+      if (target >= start_addr && target + need <= end_addr) {
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(target);
+        if (matches_bytes(p, expected_orig) || matches_bytes(p, patched)) {
+          return target;
+        }
+      }
+
+      size_t advance = (hit - cursor) + 1;
+      cursor += advance;
+      remaining -= advance;
+    }
+
+    return 0;
+  }
+
+  /**
    * @brief 在匹配模块名称的内存段中扫描特征码，返回首个目标字节符合预期的命中地址。
    *
    * 逐个命中校验 `命中地址 + pattern_offset` 处的字节，仅接受等于原始字节或已补丁字节的位置，
@@ -269,31 +319,13 @@ namespace nte_mem {
       return 0;
     }
 
-    auto matches_bytes = [](const uint8_t* p, const std::vector<uint8_t>& bytes) {
-      return !bytes.empty() && std::memcmp(p, bytes.data(), bytes.size()) == 0;
-    };
-
     for (const auto& reg : parse_process_maps(module_filter)) {
       if (!reg.is_readable() || !reg.is_executable()) continue;
 
-      uintptr_t cursor = reg.start_addr;
-      size_t remaining = reg.size;
-      while (remaining >= pattern.size()) {
-        uintptr_t hit = scan_memory(cursor, remaining, pattern);
-        if (hit == 0) break;
-
-        uintptr_t target = hit + pattern_offset;
-        const size_t need = std::max(expected_orig.size(), patched.size());
-        if (target >= reg.start_addr && target + need <= reg.end_addr) {
-          const uint8_t* p = reinterpret_cast<const uint8_t*>(target);
-          if (matches_bytes(p, expected_orig) || matches_bytes(p, patched)) {
-            return target;
-          }
-        }
-
-        size_t advance = (hit - cursor) + 1;
-        cursor += advance;
-        remaining -= advance;
+      uintptr_t target = scan_memory_verified(reg.start_addr, reg.size, pattern,
+                                              pattern_offset, expected_orig, patched);
+      if (target != 0) {
+        return target;
       }
     }
 

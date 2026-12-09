@@ -168,3 +168,12 @@ silver_palace_anti_dither_test = executable('silver_palace_anti_dither_test',
 )
 test('silver_palace_anti_dither_test', silver_palace_anti_dither_test)
 
+layer_dispatch_test = executable('layer_dispatch_test',
+  'test/test_layer_dispatch.cpp',
+  'src/layer.cpp',
+  link_with : [game_core_lib],
+  dependencies : [vulkan_headers_dep],
+  cpp_args : test_common_args
+)
+test('layer_dispatch_test', layer_dispatch_test)
+

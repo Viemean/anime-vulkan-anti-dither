@@ -216,6 +216,40 @@ void test_version_update_drift_resilience() {
   std::cout << "PASSED (Wildcard + Offset + Fail-safe verified)\n";
 }
 
+void test_verified_pattern_skips_false_hits() {
+  std::cout << "[Test 7] Verified signature scan skips loose false hits... ";
+
+  // 构造包含 2 处匹配宽松特征码 "?? ?? 4C 8B C7 48 8B CB" 的缓冲区:
+  // 第 1 处目标字节为 0x74 0x05 (非预期)，第 2 处为 0x77 0x1A (预期原始字节)
+  std::vector<uint8_t> buf = {
+    0x90, 0x90,
+    0x74, 0x05, 0x4C, 0x8B, 0xC7, 0x48, 0x8B, 0xCB, // 误命中 (offset 2)
+    0x90, 0x90,
+    0x77, 0x1A, 0x4C, 0x8B, 0xC7, 0x48, 0x8B, 0xCB, // 真实目标 (offset 12)
+    0x90
+  };
+
+  nte_mem::SignaturePattern loose("?? ?? 4C 8B C7 48 8B CB");
+  const std::vector<uint8_t> orig_bytes = { 0x77, 0x1A };
+  const std::vector<uint8_t> patch_bytes = { 0xEB, 0x1A };
+
+  uintptr_t base = reinterpret_cast<uintptr_t>(buf.data());
+  uintptr_t found = nte_mem::scan_memory_verified(base, buf.size(), loose, 0, orig_bytes, patch_bytes);
+  assert(found == base + 12);
+
+  // 替换为已补丁字节后仍应命中同一位置
+  buf[12] = 0xEB;
+  uintptr_t found_patched = nte_mem::scan_memory_verified(base, buf.size(), loose, 0, orig_bytes, patch_bytes);
+  assert(found_patched == base + 12);
+
+  // 目标字节均不匹配时返回 0
+  buf[12] = 0x75;
+  uintptr_t not_found = nte_mem::scan_memory_verified(base, buf.size(), loose, 0, orig_bytes, patch_bytes);
+  assert(not_found == 0);
+
+  std::cout << "PASSED\n";
+}
+
 int main() {
   std::cout << "Running memory_patcher unit tests...\n";
   test_maps_parsing();
@@ -224,6 +258,7 @@ int main() {
   test_rva_validation_and_fallback();
   test_camera_occlusion_branch_patch();
   test_version_update_drift_resilience();
+  test_verified_pattern_skips_false_hits();
   std::cout << "All memory_patcher unit tests PASSED.\n";
   return 0;
 }
