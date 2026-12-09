@@ -12,6 +12,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <unordered_map>
+#include <algorithm>
 
 namespace nte_mem {
 
@@ -246,6 +247,60 @@ namespace nte_mem {
   }
 
   /**
+   * @brief 在匹配模块名称的内存段中扫描特征码，返回首个目标字节符合预期的命中地址。
+   *
+   * 逐个命中校验 `命中地址 + pattern_offset` 处的字节，仅接受等于原始字节或已补丁字节的位置，
+   * 避免宽松特征码的首个误命中遮蔽后续有效命中。
+   *
+   * @param module_filter 模块路径过滤关键字。
+   * @param pattern_str 空格分隔的十六进制字节串，支持 ?? 通配符。
+   * @param pattern_offset 目标字节相对命中首字节的偏移。
+   * @param expected_orig 预期的原始字节序列。
+   * @param patched 补丁字节序列。
+   * @return 校验通过的目标地址（已含 pattern_offset），未找到返回 0。
+   */
+  inline uintptr_t scan_module_pattern_verified(const std::string& module_filter,
+                                                const std::string& pattern_str,
+                                                size_t pattern_offset,
+                                                const std::vector<uint8_t>& expected_orig,
+                                                const std::vector<uint8_t>& patched) {
+    SignaturePattern pattern(pattern_str);
+    if (pattern.empty()) {
+      return 0;
+    }
+
+    auto matches_bytes = [](const uint8_t* p, const std::vector<uint8_t>& bytes) {
+      return !bytes.empty() && std::memcmp(p, bytes.data(), bytes.size()) == 0;
+    };
+
+    for (const auto& reg : parse_process_maps(module_filter)) {
+      if (!reg.is_readable() || !reg.is_executable()) continue;
+
+      uintptr_t cursor = reg.start_addr;
+      size_t remaining = reg.size;
+      while (remaining >= pattern.size()) {
+        uintptr_t hit = scan_memory(cursor, remaining, pattern);
+        if (hit == 0) break;
+
+        uintptr_t target = hit + pattern_offset;
+        const size_t need = std::max(expected_orig.size(), patched.size());
+        if (target >= reg.start_addr && target + need <= reg.end_addr) {
+          const uint8_t* p = reinterpret_cast<const uint8_t*>(target);
+          if (matches_bytes(p, expected_orig) || matches_bytes(p, patched)) {
+            return target;
+          }
+        }
+
+        size_t advance = (hit - cursor) + 1;
+        cursor += advance;
+        remaining -= advance;
+      }
+    }
+
+    return 0;
+  }
+
+  /**
    * @brief 安全修改内存页保护属性并写入操作码补丁序列。
    *
    * @param target_addr 目标内存起始虚拟地址。
@@ -439,7 +494,8 @@ namespace nte_mem {
         if (!tgt.pattern_candidates.empty()) {
           uintptr_t matched_addr = 0;
           for (const auto& pat : tgt.pattern_candidates) {
-            matched_addr = scan_module_pattern(module_path, pat, true);
+            matched_addr = scan_module_pattern_verified(module_path, pat, tgt.pattern_offset,
+                                                        tgt.expected_orig_bytes, tgt.patch_bytes);
             if (matched_addr != 0) {
               game_logger::log_msg("[NTE-Addon] 命中候选特征码: [%s]\n", pat.c_str());
               break;
@@ -447,7 +503,7 @@ namespace nte_mem {
           }
 
           if (matched_addr != 0) {
-            target_addr = matched_addr + tgt.pattern_offset;
+            target_addr = matched_addr;
             uintptr_t new_rva = target_addr - module_base;
             game_logger::log_msg("[NTE-Addon] 特征码扫描成功定位 %s: 新地址 0x%lx (新 RVA: 0x%lx, 偏移: +%zu)\n",
                                  tgt.name, target_addr, new_rva, tgt.pattern_offset);
