@@ -53,7 +53,6 @@ namespace {
     PFN_vkDestroyDevice destroy_device = nullptr;
     PFN_vkCreateShaderModule create_shader_module = nullptr;
     PFN_vkCreateGraphicsPipelines create_graphics_pipelines = nullptr;
-    PFN_vkCreateComputePipelines create_compute_pipelines = nullptr;
     PFN_vkCmdDrawIndexed cmd_draw_indexed = nullptr;
   };
 
@@ -62,6 +61,40 @@ namespace {
   std::unordered_map<void*, DeviceData> g_device_dispatch;
   std::unordered_map<VkPhysicalDevice, void*> g_phys_device_to_instance;
   static std::atomic<PFN_vkCmdDrawIndexed> g_fast_cmd_draw_indexed{nullptr};
+
+  /**
+   * @brief 获取着色器阶段 pNext 链首节点的内联 VkShaderModuleCreateInfo。
+   *
+   * 仅识别链首节点，使替换后原链上的其余结构保持完整。
+   *
+   * @param stage 管线着色器阶段创建信息。
+   * @return 链首为内联模块信息时返回其指针，否则返回 nullptr。
+   */
+  const VkShaderModuleCreateInfo* find_inline_module_info(const VkPipelineShaderStageCreateInfo& stage) {
+    const auto* head = static_cast<const VkBaseInStructure*>(stage.pNext);
+    if (head && head->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO)
+      return reinterpret_cast<const VkShaderModuleCreateInfo*>(head);
+    return nullptr;
+  }
+
+  /**
+   * @brief 当前画像是否设置了绘制过滤函数，决定是否需要拦截 vkCmdDrawIndexed。
+   */
+  inline bool draw_filter_required() {
+    game_core::init_config();
+    return game_core::g_active_skip_draw_indexed != nullptr;
+  }
+
+  /**
+   * @brief 依据设备集合刷新单设备快速路径指针；多设备时置空，改走按分发键查找。
+   * 调用方须持有 g_lock。
+   */
+  void refresh_fast_draw_pfn_locked() {
+    if (g_device_dispatch.size() == 1)
+      g_fast_cmd_draw_indexed.store(g_device_dispatch.begin()->second.cmd_draw_indexed, std::memory_order_relaxed);
+    else
+      g_fast_cmd_draw_indexed.store(nullptr, std::memory_order_relaxed);
+  }
 
   VkLayerInstanceCreateInfo* get_instance_chain_info(const VkInstanceCreateInfo* pCreateInfo, VkLayerFunction func) {
     auto* chain_info = static_cast<const VkLayerInstanceCreateInfo*>(pCreateInfo->pNext);
@@ -149,102 +182,60 @@ static VKAPI_ATTR VkResult VKAPI_CALL wuwa_vkCreateGraphicsPipelines(
   if (!game_logger::is_active() || !pCreateInfos || createInfoCount == 0)
     return dev_data.create_graphics_pipelines(device, pipelineCache, createInfoCount, pCreateInfos, pAllocator, pPipelines);
 
-  std::vector<VkGraphicsPipelineCreateInfo> modified_infos(pCreateInfos, pCreateInfos + createInfoCount);
-  std::vector<std::vector<VkPipelineShaderStageCreateInfo>> modified_stages(createInfoCount);
-  std::vector<std::vector<VkShaderModuleCreateInfo>> modified_module_infos(createInfoCount);
-  std::vector<std::vector<std::vector<uint32_t>>> patched_codes(createInfoCount);
+  const bool process_vertex = game_logger::is_nte() || game_logger::is_hsr() ||
+                              game_logger::is_genshin() || game_logger::is_tof();
+
+  struct StagePatch {
+    uint32_t info_index;
+    uint32_t stage_index;
+    const VkShaderModuleCreateInfo* module_info;
+  };
+  std::vector<StagePatch> patches;
 
   for (uint32_t i = 0; i < createInfoCount; ++i) {
     const auto& orig_info = pCreateInfos[i];
-    if (!orig_info.pStages || orig_info.stageCount == 0)
+    if (!orig_info.pStages)
       continue;
 
-    modified_stages[i].assign(orig_info.pStages, orig_info.pStages + orig_info.stageCount);
-    modified_module_infos[i].resize(orig_info.stageCount);
-    patched_codes[i].resize(orig_info.stageCount);
-
     for (uint32_t s = 0; s < orig_info.stageCount; ++s) {
-      auto& stage = modified_stages[i][s];
-      const auto* header = static_cast<const VkBaseInStructure*>(stage.pNext);
-      const VkShaderModuleCreateInfo* mod_info = nullptr;
-      while (header) {
-        if (header->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO) {
-          mod_info = reinterpret_cast<const VkShaderModuleCreateInfo*>(header);
-          break;
-        }
-        header = header->pNext;
-      }
+      const auto& stage = orig_info.pStages[s];
+      if (stage.stage != VK_SHADER_STAGE_FRAGMENT_BIT &&
+          !(process_vertex && stage.stage == VK_SHADER_STAGE_VERTEX_BIT))
+        continue;
 
-      if (mod_info && mod_info->pCode && mod_info->codeSize >= 20) {
-        size_t word_count = mod_info->codeSize / sizeof(uint32_t);
-        patched_codes[i][s].assign(mod_info->pCode, mod_info->pCode + word_count);
+      const auto* mod_info = find_inline_module_info(stage);
+      if (mod_info && mod_info->pCode && mod_info->codeSize >= 20)
+        patches.push_back({i, s, mod_info});
+    }
+  }
 
-        if (stage.stage == VK_SHADER_STAGE_FRAGMENT_BIT ||
-            ((game_logger::is_nte() || game_logger::is_hsr() || game_logger::is_genshin() || game_logger::is_tof()) && stage.stage == VK_SHADER_STAGE_VERTEX_BIT)) {
-          dispatch_anti_dither_process(patched_codes[i][s].data(), patched_codes[i][s].size());
-        }
+  if (patches.empty())
+    return dev_data.create_graphics_pipelines(device, pipelineCache, createInfoCount, pCreateInfos, pAllocator, pPipelines);
 
-        modified_module_infos[i][s] = *mod_info;
-        modified_module_infos[i][s].pCode = patched_codes[i][s].data();
-        stage.pNext = &modified_module_infos[i][s];
-      }
+  std::vector<VkGraphicsPipelineCreateInfo> modified_infos(pCreateInfos, pCreateInfos + createInfoCount);
+  std::vector<std::vector<VkPipelineShaderStageCreateInfo>> modified_stages(createInfoCount);
+  std::vector<VkShaderModuleCreateInfo> modified_module_infos(patches.size());
+  std::vector<std::vector<uint32_t>> patched_codes(patches.size());
+
+  for (size_t k = 0; k < patches.size(); ++k) {
+    const auto& patch = patches[k];
+    const auto& orig_info = pCreateInfos[patch.info_index];
+
+    if (modified_stages[patch.info_index].empty()) {
+      modified_stages[patch.info_index].assign(orig_info.pStages, orig_info.pStages + orig_info.stageCount);
+      modified_infos[patch.info_index].pStages = modified_stages[patch.info_index].data();
     }
 
-    modified_infos[i].pStages = modified_stages[i].data();
+    size_t word_count = patch.module_info->codeSize / sizeof(uint32_t);
+    patched_codes[k].assign(patch.module_info->pCode, patch.module_info->pCode + word_count);
+    dispatch_anti_dither_process(patched_codes[k].data(), patched_codes[k].size());
+
+    modified_module_infos[k] = *patch.module_info;
+    modified_module_infos[k].pCode = patched_codes[k].data();
+    modified_stages[patch.info_index][patch.stage_index].pNext = &modified_module_infos[k];
   }
 
   return dev_data.create_graphics_pipelines(device, pipelineCache, createInfoCount, modified_infos.data(), pAllocator, pPipelines);
-}
-
-static VKAPI_ATTR VkResult VKAPI_CALL wuwa_vkCreateComputePipelines(
-    VkDevice                                    device,
-    VkPipelineCache                             pipelineCache,
-    uint32_t                                    createInfoCount,
-    const VkComputePipelineCreateInfo*          pCreateInfos,
-    const VkAllocationCallbacks*                pAllocator,
-    VkPipeline*                                 pPipelines) {
-
-  DeviceData dev_data;
-  {
-    std::lock_guard<std::mutex> lock(g_lock);
-    auto it = g_device_dispatch.find(get_dispatch_key(device));
-    if (it != g_device_dispatch.end())
-      dev_data = it->second;
-  }
-
-  if (!dev_data.create_compute_pipelines)
-    return VK_ERROR_INITIALIZATION_FAILED;
-
-  if (!game_logger::is_active() || !pCreateInfos || createInfoCount == 0)
-    return dev_data.create_compute_pipelines(device, pipelineCache, createInfoCount, pCreateInfos, pAllocator, pPipelines);
-
-  std::vector<VkComputePipelineCreateInfo> modified_infos(pCreateInfos, pCreateInfos + createInfoCount);
-  std::vector<VkShaderModuleCreateInfo> modified_module_infos(createInfoCount);
-  std::vector<std::vector<uint32_t>> patched_codes(createInfoCount);
-
-  for (uint32_t i = 0; i < createInfoCount; ++i) {
-    auto& stage = modified_infos[i].stage;
-    const auto* header = static_cast<const VkBaseInStructure*>(stage.pNext);
-    const VkShaderModuleCreateInfo* mod_info = nullptr;
-    while (header) {
-      if (header->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO) {
-        mod_info = reinterpret_cast<const VkShaderModuleCreateInfo*>(header);
-        break;
-      }
-      header = header->pNext;
-    }
-
-    if (mod_info && mod_info->pCode && mod_info->codeSize >= 20) {
-      size_t word_count = mod_info->codeSize / sizeof(uint32_t);
-      patched_codes[i].assign(mod_info->pCode, mod_info->pCode + word_count);
-
-      modified_module_infos[i] = *mod_info;
-      modified_module_infos[i].pCode = patched_codes[i].data();
-      stage.pNext = &modified_module_infos[i];
-    }
-  }
-
-  return dev_data.create_compute_pipelines(device, pipelineCache, createInfoCount, modified_infos.data(), pAllocator, pPipelines);
 }
 
 static VKAPI_ATTR void VKAPI_CALL wuwa_vkDestroyDevice(
@@ -260,6 +251,7 @@ static VKAPI_ATTR void VKAPI_CALL wuwa_vkDestroyDevice(
       dev_data = it->second;
       g_device_dispatch.erase(it);
     }
+    refresh_fast_draw_pfn_locked();
   }
 
   if (dev_data.destroy_device)
@@ -291,18 +283,15 @@ static VKAPI_ATTR void VKAPI_CALL wuwa_vkCmdDrawIndexed(
   }
 
   PFN_vkCmdDrawIndexed pfn = g_fast_cmd_draw_indexed.load(std::memory_order_relaxed);
-  if (pfn) {
-    pfn(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
-    return;
+  if (!pfn) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    auto it = g_device_dispatch.find(get_dispatch_key(commandBuffer));
+    if (it != g_device_dispatch.end())
+      pfn = it->second.cmd_draw_indexed;
   }
 
-  std::lock_guard<std::mutex> lock(g_lock);
-  if (!g_device_dispatch.empty()) {
-    auto pfn_fallback = g_device_dispatch.begin()->second.cmd_draw_indexed;
-    if (pfn_fallback) {
-      pfn_fallback(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
-    }
-  }
+  if (pfn)
+    pfn(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
 }
 
 // Intercepted Instance Functions
@@ -345,13 +334,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL wuwa_vkCreateDevice(
   dev_data.destroy_device = (PFN_vkDestroyDevice)fpGetDeviceProcAddr(*pDevice, "vkDestroyDevice");
   dev_data.create_shader_module = (PFN_vkCreateShaderModule)fpGetDeviceProcAddr(*pDevice, "vkCreateShaderModule");
   dev_data.create_graphics_pipelines = (PFN_vkCreateGraphicsPipelines)fpGetDeviceProcAddr(*pDevice, "vkCreateGraphicsPipelines");
-  dev_data.create_compute_pipelines = (PFN_vkCreateComputePipelines)fpGetDeviceProcAddr(*pDevice, "vkCreateComputePipelines");
   dev_data.cmd_draw_indexed = (PFN_vkCmdDrawIndexed)fpGetDeviceProcAddr(*pDevice, "vkCmdDrawIndexed");
-  g_fast_cmd_draw_indexed.store(dev_data.cmd_draw_indexed, std::memory_order_relaxed);
 
   {
     std::lock_guard<std::mutex> lock(g_lock);
     g_device_dispatch[get_dispatch_key(*pDevice)] = dev_data;
+    refresh_fast_draw_pfn_locked();
   }
 
   return VK_SUCCESS;
@@ -527,9 +515,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL wuwa_vkGetDeviceProcAddr(
     return reinterpret_cast<PFN_vkVoidFunction>(wuwa_vkCreateShaderModule);
   if (std::strcmp(pName, "vkCreateGraphicsPipelines") == 0)
     return reinterpret_cast<PFN_vkVoidFunction>(wuwa_vkCreateGraphicsPipelines);
-  if (std::strcmp(pName, "vkCreateComputePipelines") == 0)
-    return reinterpret_cast<PFN_vkVoidFunction>(wuwa_vkCreateComputePipelines);
-  if (std::strcmp(pName, "vkCmdDrawIndexed") == 0)
+  if (std::strcmp(pName, "vkCmdDrawIndexed") == 0 && draw_filter_required())
     return reinterpret_cast<PFN_vkVoidFunction>(wuwa_vkCmdDrawIndexed);
 
   DeviceData dev_data;
@@ -574,9 +560,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL wuwa_vkGetInstanceProcAddr(
     return reinterpret_cast<PFN_vkVoidFunction>(wuwa_vkCreateShaderModule);
   if (std::strcmp(pName, "vkCreateGraphicsPipelines") == 0)
     return reinterpret_cast<PFN_vkVoidFunction>(wuwa_vkCreateGraphicsPipelines);
-  if (std::strcmp(pName, "vkCreateComputePipelines") == 0)
-    return reinterpret_cast<PFN_vkVoidFunction>(wuwa_vkCreateComputePipelines);
-  if (std::strcmp(pName, "vkCmdDrawIndexed") == 0)
+  if (std::strcmp(pName, "vkCmdDrawIndexed") == 0 && draw_filter_required())
     return reinterpret_cast<PFN_vkVoidFunction>(wuwa_vkCmdDrawIndexed);
   if (std::strcmp(pName, "vkEnumerateInstanceLayerProperties") == 0)
     return reinterpret_cast<PFN_vkVoidFunction>(wuwa_vkEnumerateInstanceLayerProperties);
